@@ -16,7 +16,7 @@
 A standalone Rust HTML/CSS graphic and motion rendering/export engine. From a single standard HTML/CSS source project, Kiln deterministically exports **PNG / JPG / GIF / MP4 / SVG / PDF / EPS / AI / PPTX**, and reverse-imports **SVG / PDF / AI** back into editable HTML.
 
 Extracted from [VellumBench](https://github.com/GreenChennai/VellumBench) into its own repository, Kiln powers two downstream consumers:
-- **[artboard](https://github.com/GreenChennai/artboard)** (CLI downstream): AI agent graphic design, merch, and motion typesetting skill.
+- **[artboard](https://github.com/GreenChennai/artboard)** (CLI downstream): AI agent graphic design and code-driven motion video/GIF skill.
 - **[VellumBench](https://github.com/GreenChennai/VellumBench)** (Rust workspace downstream): desktop HTML/CSS vector editor.
 
 ---

@@ -16,7 +16,7 @@
 独立的 Rust HTML/CSS 平面与动态渲染导出引擎。同一份标准 HTML/CSS 工程直出 **PNG / JPG / GIF / MP4 / SVG / PDF / EPS / AI / PPTX** 九种格式，并支持逆向导入 **SVG / PDF / AI** 还原为可编辑 HTML。
 
 Kiln 从 [VellumBench](https://github.com/GreenChennai/VellumBench) 独立拆仓，作为共同底层引擎服务两大下游：
-- **[artboard](https://github.com/GreenChennai/artboard)**（CLI 下游）：AI Agent 平面视觉、周边品宣与动态排版技能。
+- **[artboard](https://github.com/GreenChennai/artboard)**（CLI 下游）：AI Agent 平面设计与代码动态视频/动态图制作技能。
 - **[VellumBench](https://github.com/GreenChennai/VellumBench)**（Rust Workspace 下游）：桌面 HTML/CSS 矢量设计编辑器。
 
 ---
