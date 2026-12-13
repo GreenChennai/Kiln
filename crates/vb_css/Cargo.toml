@@ -1,0 +1,13 @@
+[package]
+name = "vb_css"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+description = "Vellum Bench CSS 白名单:L1 属性表、声明解析与值规范化(ADR-0004)"
+
+[dependencies]
+vb_common = { workspace = true }
+
+[dev-dependencies]
+vb_doc = { workspace = true }

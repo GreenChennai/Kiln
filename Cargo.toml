@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vb_common",
+    "crates/vb_css",
+    "crates/vb_textmeasure",
+    "crates/vb_html",
+    "crates/vb_doc",
+    "crates/vb_animation",
+    "crates/vb_layout",
+    "crates/vb_render",
+    "crates/vb_export",
+    "crates/vb_browser",
+    "crates/vb_kiln",
+]
+
+[workspace.package]
+version = "0.16.0"
+edition = "2021"
+license-file = "LICENSE"
+repository = "https://github.com/GreenChennai/Kiln"
+rust-version = "1.88"
+
+[profile.dev]
+debug = 1
+
+[workspace.dependencies]
+vb_common = { path = "crates/vb_common" }
+vb_css = { path = "crates/vb_css" }
+vb_html = { path = "crates/vb_html" }
+vb_doc = { path = "crates/vb_doc" }
+vb_animation = { path = "crates/vb_animation" }
+vb_layout = { path = "crates/vb_layout" }
+vb_render = { path = "crates/vb_render" }
+vb_export = { path = "crates/vb_export" }
+vb_browser = { path = "crates/vb_browser" }
+vb_kiln = { path = "crates/vb_kiln" }
+vb_textmeasure = { path = "crates/vb_textmeasure" }
+
+kurbo = "0.13"
+slotmap = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = { version = "2" }
+image = "0.25"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

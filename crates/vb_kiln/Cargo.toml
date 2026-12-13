@@ -1,0 +1,39 @@
+[package]
+name = "vb_kiln"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+description = "Kiln - VellumBench 下一代导出核心:九格式(PNG/JPG/GIF/MP4/SVG/PDF/EPS/Ai/PPTX)统一写入器"
+
+[dependencies]
+clap = { workspace = true }
+image.workspace = true
+thiserror.workspace = true
+serde_json = { workspace = true }
+vb_common = { workspace = true }
+vb_css = { workspace = true }
+vb_doc = { workspace = true }
+vb_animation = { workspace = true }
+vb_layout = { workspace = true }
+vb_render = { path = "../vb_render" }
+vb_export = { path = "../vb_export" }
+vb_browser = { path = "../vb_browser" }
+subsetter = "0.2.6"
+serde.workspace = true
+pdf-writer = "0.12.1"
+svg2pdf = "0.13"
+ttf-parser = "0.25"
+base64 = "0.22"
+sha2 = "0.10"
+tempfile = "3"
+pdfium-render = "0.9.4"
+
+flate2 = "1"
+usvg = "0.45"
+tiny-skia = "0.11"
+tiny-skia-path = "0.11"
+fontdb = "0.23"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

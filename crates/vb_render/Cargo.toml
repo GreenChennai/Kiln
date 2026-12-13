@@ -1,0 +1,32 @@
+[package]
+name = "vb_render"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+description = "Vellum Bench 渲染:绘制指令编码 + CPU 光栅(CLI/CI)+ Vello GPU(画布)"
+
+[features]
+default = ["fontconfig-dlopen"]
+# K1 多平台(05-11-1,台账 09-K):Linux 上 fontique 的 fontconfig 绑定默认走
+# dlopen(运行时加载 libfontconfig.so.1),与 winit 在 Linux 上 dlopen X11 的
+# 方式一致 —— 构建期不再要求 pkg-config + fontconfig sysroot,交叉编译
+# (如 Windows 上 `cargo check --target x86_64-unknown-linux-gnu`)与极简
+# 容器内构建都能通过;任何 Linux 桌面发行版运行时都自带 libfontconfig。
+# 该特性在 Windows/macOS 目标上是空操作(依赖本身仅 Linux/FreeBSD 生效)。
+# COUP-01 后特性转发到 vb_textmeasure(fontique 依赖已随文本管线上收)。
+fontconfig-dlopen = ["vb_textmeasure/fontconfig-dlopen"]
+
+[dependencies]
+base64 = "0.23.1"
+image.workspace = true
+tiny-skia = "0.12.0"
+vb_common = { workspace = true }
+vb_css = { workspace = true }
+vb_animation = { workspace = true }
+vb_doc = { workspace = true }
+# COUP-01(ADR-0053):fontique/swash/zeno 文本管线整体上收至 vb_textmeasure;
+# `vb_render::text` 保留为纯 re-export 门面(vb_kiln/vb_export/vb_web/vb_app
+# 调用点零改动),本 crate 不再直接依赖字体引擎。
+vb_textmeasure = { workspace = true }
+vello = "0.10.0"
