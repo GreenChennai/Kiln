@@ -72,12 +72,65 @@ pub struct ExportContext {
     pub cancel: Option<crate::cancel::CancelToken>,
 }
 
+/// Raw RGBA frame budget for native/browser in-memory animation paths.
+/// `KILN_MAX_ANIM_RGBA_BYTES` overrides the compiled default (tests raise/lower it).
+pub fn animation_rgba_budget_bytes() -> u64 {
+    std::env::var("KILN_MAX_ANIM_RGBA_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(MAX_NATIVE_ANIMATION_RGBA_BYTES)
+}
+
+/// Checked total RGBA byte estimate `w * h * 4 * frames` with budget gate.
+pub fn check_animation_rgba_budget(
+    w: u32,
+    h: u32,
+    frames: usize,
+    lane: &str,
+) -> KilnResult<()> {
+    let budget = animation_rgba_budget_bytes();
+    let estimated = (w as u64)
+        .checked_mul(h as u64)
+        .and_then(|v| v.checked_mul(4))
+        .and_then(|v| v.checked_mul(frames as u64));
+    let over = match estimated {
+        Some(bytes) => bytes > budget,
+        None => true,
+    };
+    if over {
+        let shown = estimated
+            .map(|v| format!("{v} 字节({:.1} MiB)", v as f64 / 1_048_576.0))
+            .unwrap_or_else(|| "溢出 u64".into());
+        let hint = if std::env::var("KILN_MAX_ANIM_RGBA_BYTES").is_ok() {
+            "调高 KILN_MAX_ANIM_RGBA_BYTES 或减小宽高/时长/fps/--scale"
+        } else {
+            "减小宽高/时长/fps/--scale,或改用流式 MP4 截图车道"
+        };
+        return Err(KilnError::BadAnimation(format!(
+            "{lane} 动画总内存预算超限:估算 RGBA {shown} = {w}x{h}x4x{frames} 帧,上限 {budget} 字节({:.1} MiB);{hint}",
+            budget as f64 / 1_048_576.0
+        )));
+    }
+    Ok(())
+}
+
 impl ExportContext {
     pub fn build(
         doc: &Document,
         artboard: NodeId,
         req: &ExportRequest,
         project_dir: Option<&Path>,
+    ) -> KilnResult<ExportContext> {
+        Self::build_with_cancel(doc, artboard, req, project_dir, None)
+    }
+
+    pub fn build_with_cancel(
+        doc: &Document,
+        artboard: NodeId,
+        req: &ExportRequest,
+        project_dir: Option<&Path>,
+        cancel: Option<&crate::cancel::CancelToken>,
     ) -> KilnResult<ExportContext> {
         let ab = doc
             .nodes
@@ -117,6 +170,8 @@ impl ExportContext {
             });
         }
 
+        // 取消先决检查:进入构帧前若已请求取消,不分配任何帧内存
+        crate::cancel::guard_kiln(&cancel.cloned(), "ExportContext::build 入口")?;
         // 动画参数守门
         let fps = req.fps.clamp(1, 60);
         if !(0.04..=3600.0).contains(&req.duration_s) {
@@ -177,15 +232,34 @@ impl ExportContext {
         // (05-9:逐帧应用复用 anim::apply_frame_state —— 与画布预览
         // 同一求值入口,一致性由构造保证,见 ADR-VB-L11)
         let animated = matches!(req.format, Format::Gif | Format::Mp4) && !anims.is_empty();
-        let mut frames = Vec::new();
+        let frame_total = (fps as f32 * req.duration_s).ceil().max(1.0) as usize;
+        // P0-2:全量帧 RGBA 常驻内存 → 分配前做总字节预算门(checked_mul)。
         if animated {
-            let n = (fps as f32 * req.duration_s).ceil().max(1.0) as usize;
+            check_animation_rgba_budget(out_w, out_h, frame_total, "native")?;
+        }
+        let mut frames = Vec::new();
+        let token = cancel.cloned();
+        let check_cancel = |checkpoint: &str| -> KilnResult<()> {
+            crate::cancel::guard_kiln(&token, checkpoint)
+        };
+        if animated {
+            let n = frame_total;
+            frames.reserve(n.min(4096));
             for i in 0..n {
+                check_cancel(&format!("native 动画构帧 {i}"))?;
                 let t = i as f64 / fps as f64;
                 let mut f_list = list.clone();
                 crate::anim::try_apply_frame_state(&anims, &mut f_list, t)
                     .map_err(|error| KilnError::BadAnimation(error.to_string()))?;
-                let rgba = crate::raster::rasterize_rgba(&f_list, scale as f64)?;
+                let rgba = match &token {
+                    Some(tok) => {
+                        let tok = tok.clone();
+                        crate::raster::rasterize_rgba_cancellable(&f_list, scale as f64, move || {
+                            tok.is_cancelled()
+                        })?
+                    }
+                    None => crate::raster::rasterize_rgba(&f_list, scale as f64)?,
+                };
                 frames.push(Frame {
                     rgba,
                     width: out_w,
@@ -194,7 +268,16 @@ impl ExportContext {
                 });
             }
         } else {
-            let rgba = crate::raster::rasterize_rgba(&list, scale as f64)?;
+            check_cancel("native 静态帧光栅化")?;
+            let rgba = match &token {
+                Some(tok) => {
+                    let tok = tok.clone();
+                    crate::raster::rasterize_rgba_cancellable(&list, scale as f64, move || {
+                        tok.is_cancelled()
+                    })?
+                }
+                None => crate::raster::rasterize_rgba(&list, scale as f64)?,
+            };
             frames.push(Frame {
                 rgba,
                 width: out_w,
@@ -202,6 +285,7 @@ impl ExportContext {
                 delay_ms: 100,
             });
         }
+        check_cancel("ExportContext::build 完成前")?;
 
         // 透明度语义:JPG/EPS/Ai/PPTX 不支持透明
         let transparent = req.transparent
@@ -240,7 +324,7 @@ impl ExportContext {
             build_warnings,
             anim_coverage,
             project_dir: project_dir.map(|p| p.to_path_buf()),
-            cancel: None,
+            cancel: token,
         })
     }
 
@@ -292,6 +376,7 @@ fn collect_unsupported_css(
 ) -> Vec<KilnWarning> {
     let mut props: HashMap<&'static str, usize> = HashMap::new();
     let mut clips: HashMap<String, usize> = HashMap::new();
+    let mut extra: Vec<KilnWarning> = Vec::new();
     let mut stack = vec![artboard];
     let is_vector = lane == "vector";
     while let Some(nid) = stack.pop() {
@@ -321,22 +406,28 @@ fn collect_unsupported_css(
             }
         } else {
             // native 光栅车道已原生支持渐变 mask / box-shadow / mix-blend-mode / 3D transform / backdrop-filter；
-            // 仅对无法解析的 mask（如外部 url(#id)）报降级。
-            for prop in ["mask", "-webkit-mask", "mask-image", "-webkit-mask-image"] {
-                if let Some(mv) = node.style_get(prop) {
-                    if prop_set(Some(mv))
-                        && vb_render::modern_fx::parse_mask(
-                            doc,
-                            mv,
-                            node.style_get("mask-composite")
-                                .or_else(|| node.style_get("-webkit-mask-composite")),
-                            node.geom.w.max(1.0),
-                            node.geom.h.max(1.0),
-                        )
-                        .is_none()
-                    {
-                        *props.entry("mask").or_insert(0) += 1;
-                    }
+            // 无法解析的 mask 或单层丢弃(如 conic-gradient)必须显式告警。
+            let mask_val = ["mask-image", "-webkit-mask-image", "mask", "-webkit-mask"]
+                .iter()
+                .filter_map(|prop| node.style_get(prop))
+                .find(|mv| prop_set(Some(mv)));
+            if let Some(mv) = mask_val {
+                let (parsed, drops) = vb_render::modern_fx::parse_mask_detailed(
+                    doc,
+                    mv,
+                    node.style_get("mask-composite")
+                        .or_else(|| node.style_get("-webkit-mask-composite")),
+                    node.geom.w.max(1.0),
+                    node.geom.h.max(1.0),
+                );
+                if parsed.is_none() {
+                    *props.entry("mask").or_insert(0) += 1;
+                }
+                for d in drops {
+                    extra.push(KilnWarning::MaskLayerDropped {
+                        layer: d.layer,
+                        reason: d.reason,
+                    });
                 }
             }
         }
@@ -369,6 +460,7 @@ fn collect_unsupported_css(
             .into_iter()
             .map(|(shape, count)| KilnWarning::ClipShapeApproximated { shape, count }),
     );
+    out.extend(extra);
     out.sort_by(|a, b| a.kind().cmp(b.kind()));
     out
 }

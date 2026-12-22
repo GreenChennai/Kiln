@@ -2850,7 +2850,7 @@ dependencies = [
 
 [[package]]
 name = "vb_animation"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2861,7 +2861,7 @@ dependencies = [
 
 [[package]]
 name = "vb_browser"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "image",
  "serde_json",
@@ -2871,7 +2871,7 @@ dependencies = [
 
 [[package]]
 name = "vb_common"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "kurbo 0.13.1",
  "serde",
@@ -2879,7 +2879,7 @@ dependencies = [
 
 [[package]]
 name = "vb_css"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "vb_common",
  "vb_doc",
@@ -2887,7 +2887,7 @@ dependencies = [
 
 [[package]]
 name = "vb_doc"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "kurbo 0.13.1",
  "log",
@@ -2902,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "vb_export"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -2917,7 +2917,7 @@ dependencies = [
 
 [[package]]
 name = "vb_html"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "html5ever",
  "markup5ever_rcdom",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "vb_kiln"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -2959,7 +2959,7 @@ dependencies = [
 
 [[package]]
 name = "vb_layout"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "image",
  "taffy",
@@ -2972,7 +2972,7 @@ dependencies = [
 
 [[package]]
 name = "vb_render"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -2987,7 +2987,7 @@ dependencies = [
 
 [[package]]
 name = "vb_textmeasure"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "fontique",
  "swash",

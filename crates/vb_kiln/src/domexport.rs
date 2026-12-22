@@ -464,7 +464,16 @@ pub fn export_dom_pages(
     scale: u32,
     height: u32,
 ) -> Result<DomExportResult, String> {
-    export_dom_pages_with_cancel(sources, transparent, width, scale, height, None, None)
+    export_dom_pages_for_format_with_cancel(
+        sources,
+        Format::Ai,
+        transparent,
+        width,
+        scale,
+        height,
+        None,
+        None,
+    )
 }
 
 /// 可取消版多源导出(硬骨头 #3):逐源采集/写出边界 + CDP 长等待可中止。
@@ -479,13 +488,44 @@ pub fn export_dom_pages_with_cancel(
     cancel: Option<crate::cancel::CancelToken>,
     max_wait: Option<std::time::Duration>,
 ) -> Result<DomExportResult, String> {
+    export_dom_pages_for_format_with_cancel(
+        sources,
+        Format::Ai,
+        transparent,
+        width,
+        scale,
+        height,
+        cancel,
+        max_wait,
+    )
+}
+
+/// 格式感知的多源导出:仅 PDF/AI 可多页合体。SVG/EPS 等单页格式显式拒绝,
+/// 绝不把 PDF+AI 头字节写进非 PDF 目标。
+#[allow(clippy::too_many_arguments)]
+pub fn export_dom_pages_for_format_with_cancel(
+    sources: &[PathBuf],
+    format: Format,
+    transparent: bool,
+    width: u32,
+    scale: u32,
+    height: u32,
+    cancel: Option<crate::cancel::CancelToken>,
+    max_wait: Option<std::time::Duration>,
+) -> Result<DomExportResult, String> {
+    if !matches!(format, Format::Pdf | Format::Ai) {
+        return Err(format!(
+            "多源导出仅支持可多页合体的 PDF/AI;{} 为单页格式,不支持多画板合并",
+            format.ext().to_uppercase()
+        ));
+    }
     if sources.is_empty() {
         return Err("多源导出至少需要一个 --source".into());
     }
     if sources.len() == 1 {
         return export_dom_with_cancel(
             &sources[0],
-            Format::Ai,
+            format,
             transparent,
             width,
             scale,
@@ -525,7 +565,12 @@ pub fn export_dom_pages_with_cancel(
         h0 = h0.max(r.h);
         page_pdfs.push(r.bytes);
     }
-    let bytes = crate::pdf::merge_pdf_pages_head(&page_pdfs, crate::pdf::AI_HEAD)
+    let head = if format == Format::Ai {
+        crate::pdf::AI_HEAD
+    } else {
+        ""
+    };
+    let bytes = crate::pdf::merge_pdf_pages_head(&page_pdfs, head)
         .map_err(|e| format!("多页合并失败: {e}"))?;
     let mut report = KilnReport::new();
     report.warnings = typed;

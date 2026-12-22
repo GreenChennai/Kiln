@@ -500,6 +500,7 @@ fn encode_gif_staged_frames_ffmpeg(
             &frame_count.to_string(),
             out_path.to_str().unwrap_or("out.gif"),
         ])
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -610,6 +611,7 @@ fn encode_gif_ffmpeg(ctx: &ExportContext) -> KilnResult<Vec<u8>> {
                 &ctx.gif_loops.to_string(),
                 out_path.to_str().unwrap_or("out.gif"),
             ])
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -744,6 +746,7 @@ pub fn encode_mp4_reporting(ctx: &ExportContext) -> KilnResult<(Vec<u8>, Option<
             crate::animlane::apply_encoder_args(&mut cmd, enc, 1);
             cmd.arg(mp4_path.to_str().unwrap_or("out.mp4"));
             let child = cmd
+                .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())
                 .spawn()

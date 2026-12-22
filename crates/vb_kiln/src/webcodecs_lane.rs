@@ -483,5 +483,8 @@ fn export_inner(
         warnings,
         anim_coverage,
         instances: Vec::new(),
+        width: None,
+        height: None,
+        transparent: Some(false),
     })
 }

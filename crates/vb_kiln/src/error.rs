@@ -102,6 +102,11 @@ pub enum KilnWarning {
         /// ffmpeg 路径失败而回退时的原始原因(纯 Rust 路径为 None)。
         ffmpeg_error: Option<String>,
     },
+    /// 浏览器 DOM-v2 中对无法纯矢量表达的元素(渐变文字/遮罩/滤镜等)
+    /// 采用隔离栅格化输出(外观保真,不可编辑)。
+    RasterIsolated { detail: String },
+    /// mask 单层解析失败被丢弃(如 conic-gradient mask 层)。
+    MaskLayerDropped { layer: String, reason: String },
 }
 
 impl KilnWarning {
@@ -125,6 +130,8 @@ impl KilnWarning {
             KilnWarning::FontSubsetFallback { .. } => "font_subset_fallback",
             KilnWarning::GlyphRemapMiss { .. } => "glyph_remap_miss",
             KilnWarning::GifPalettePath { .. } => "gif_palette_path",
+            KilnWarning::RasterIsolated { .. } => "raster_isolated",
+            KilnWarning::MaskLayerDropped { .. } => "mask_layer_dropped",
         }
     }
 
@@ -138,6 +145,8 @@ impl KilnWarning {
                 | KilnWarning::ClipShapeApproximated { .. }
                 | KilnWarning::ImportObjectSkipped { .. }
                 | KilnWarning::GlyphRemapMiss { .. }
+                | KilnWarning::RasterIsolated { .. }
+                | KilnWarning::MaskLayerDropped { .. }
         )
     }
 
@@ -200,6 +209,10 @@ impl KilnWarning {
                     "GIF 调色板:ffmpeg 两 pass({e})"
                 ),
             },
+            KilnWarning::RasterIsolated { detail } => detail.clone(),
+            KilnWarning::MaskLayerDropped { layer, reason } => {
+                format!("遮罩层 {layer} 解析失败已丢弃({reason}),输出与源不等价")
+            }
         }
     }
 }

@@ -79,7 +79,8 @@ pub fn export_artboard_with_cancel(
     cancel: Option<CancelToken>,
 ) -> KilnResult<(Vec<u8>, KilnReport)> {
     cancel::guard_kiln(&cancel, "export_artboard 入口")?;
-    let mut ctx = ExportContext::build(doc, artboard, req, project_dir)?;
+    let mut ctx =
+        ExportContext::build_with_cancel(doc, artboard, req, project_dir, cancel.as_ref())?;
     ctx.cancel = cancel;
     let writer = writer::writer_for(req.format);
     let mut out = Vec::with_capacity(256 * 1024);

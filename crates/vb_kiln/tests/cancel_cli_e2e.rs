@@ -67,7 +67,10 @@ fn spawn_export_and_cancel(args: &[&str]) -> (i32, String) {
 fn cli_cancel_via_stdin_returns_130_without_artifact() {
     // 无浏览器环境直接跳过(动画浏览器车道的前提;与 size_gate 一致)
     if vb_browser::discover_browser(None).is_none() {
-        eprintln!("未发现系统浏览器(Edge/Chrome),跳过 CLI 取消 E2E");
+        if std::env::var("KILN_REQUIRE_BROWSER").is_ok() {
+            panic!("KILN_REQUIRE_BROWSER=1 但未发现系统浏览器(Edge/Chrome)");
+        }
+        eprintln!("SKIP: 未发现系统浏览器(Edge/Chrome),跳过 cli_cancel_via_stdin_returns_130_without_artifact");
         return;
     }
     let tmp = tempfile::tempdir().expect("临时目录");
@@ -88,6 +91,12 @@ fn cli_cancel_via_stdin_returns_130_without_artifact() {
         "5",
         "--duration",
         "120",
+        // 保持 600 帧长导出(取消注入点在 4s),尺寸控制在总 RGBA 512MiB
+        // 预算内(400x400x4x600 ≈ 384 MB),避免被 P0-2 预算门前置拒绝
+        "--width",
+        "400",
+        "--height",
+        "400",
     ]);
 
     let stderr_tail: String = {

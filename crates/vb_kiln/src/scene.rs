@@ -72,6 +72,8 @@ pub(crate) enum Node {
         opacity: f32,
         blend: String,
         clip: Option<Clip>,
+        #[serde(default)]
+        polygon: Option<Vec<[f32; 2]>>,
         children: Vec<Node>,
     },
     Box {
@@ -151,6 +153,7 @@ pub fn export(
     let mut writer = crate::pdf_v2::Writer::new(fmt == Format::Ai);
     let mut report = KilnReport::new();
     let mut warnings = Vec::new();
+    let mut scene_typed: Vec<crate::error::KilnWarning> = Vec::new();
     let mut meta = DomPaintMeta::default();
     let (mut w, mut h) = (0f32, 0f32);
     let process = vb_browser::browser::BrowserProcess::launch(&exe)?;
@@ -213,6 +216,13 @@ pub fn export(
         }
         w = w.max(scene.width);
         h = h.max(scene.height);
+        for w in &scene.warnings {
+            if w.contains("栅格化") {
+                scene_typed.push(crate::error::KilnWarning::RasterIsolated {
+                    detail: w.clone(),
+                });
+            }
+        }
         warnings.append(&mut scene.warnings);
         let mut stats = DomPaintMeta::default();
         writer.page(&scene, transparent, &mut stats)?;
@@ -227,10 +237,16 @@ pub fn export(
     if cancel.is_cancelled() {
         return Err(crate::cancel::lane_cancelled("场景写入"));
     }
+    report.warnings.extend(scene_typed);
     report.degraded = !warnings.is_empty()
         || meta.raster_count != 0
         || report.warnings.iter().any(|w| w.is_degrading());
-    warnings.extend(report.warnings.iter().map(|w| w.message()));
+    for w in &report.warnings {
+        let msg = w.message();
+        if !warnings.iter().any(|existing| existing == &msg) {
+            warnings.push(msg);
+        }
+    }
     Ok(DomExportResult {
         bytes: writer.finish(),
         width: w.into(),

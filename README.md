@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/readme/kiln-architecture.png" alt="Kiln v0.16 · 11-Crate 独立 HTML/CSS 平面与动态渲染导出引擎架构" width="100%">
+  <img src="assets/readme/kiln-architecture.png" alt="Kiln v0.17 · 11-Crate 独立 HTML/CSS 平面与动态渲染导出引擎架构" width="100%">
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-ACL--1.0-f59e0b" alt="License: ACL-1.0"></a>
-  <img src="https://img.shields.io/badge/version-0.16.0-0ea5e9" alt="version 0.16.0">
+  <img src="https://img.shields.io/badge/version-0.17.0-0ea5e9" alt="version 0.17.0">
   <img src="https://img.shields.io/badge/rust-1.88%2B-1f2328" alt="Rust 1.88+">
   <img src="https://img.shields.io/badge/formats-9%20export%20%7C%203%20import-10b981" alt="9 export | 3 import">
 </p>
@@ -21,7 +21,9 @@ Kiln 从 [VellumBench](https://github.com/GreenChennai/VellumBench) 独立拆仓
 
 ---
 
-## 核心能力与 v0.16 亮点
+## 核心能力与 v0.17 亮点
+
+- **v0.17.0 原子交付与严格契约升级**：统一全链路可取消原子写盘（`write_atomic_cancellable`，提交前取消返回 `rc=130` 且原文件逐字节不变）；CLI 参数解析错误统一输出结构化 JSON（`{"ok":false,"error":...}`）；PDF/AI 新增 `--vector strict` 严格矢量模式；补齐 `transparent_ignored` 降级告警、`--max-wait 0` 无限制契约对齐，以及浏览器截图/DOM 快照/SVG 与现代滤镜稳定性修复。
 
 - **双车道渲染（浏览器高保真道 + 纯 Rust 现代 CSS 自研道）**：
   - `--engine auto`（默认）在系统 Edge/Chrome/`chrome-headless-shell` 在位时走浏览器高保真道；无浏览器或显式 `--engine native` 走纯 Rust 引擎（CPU + Vello）。
@@ -49,7 +51,7 @@ Kiln 从 [VellumBench](https://github.com/GreenChennai/VellumBench) 独立拆仓
 
 ```text
 Kiln/
-├── Cargo.toml                  # 11-crate Rust workspace 根配置（v0.16.0）
+├── Cargo.toml                  # 11-crate Rust workspace 根配置（v0.17.0）
 ├── crates/
 │   ├── vb_common/              # OKLab/OKLCH 色彩、单位变换、原子写盘与路径安全
 │   ├── vb_css/                 # 现代 CSS L1 白名单、规范化排序与值解析

@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/readme/kiln-architecture.png" alt="Kiln v0.16 · Standalone 11-Crate HTML/CSS Rendering & Export Engine" width="100%">
+  <img src="assets/readme/kiln-architecture.png" alt="Kiln v0.17 · Standalone 11-Crate HTML/CSS Rendering & Export Engine" width="100%">
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-ACL--1.0-f59e0b" alt="License: ACL-1.0"></a>
-  <img src="https://img.shields.io/badge/version-0.16.0-0ea5e9" alt="version 0.16.0">
+  <img src="https://img.shields.io/badge/version-0.17.0-0ea5e9" alt="version 0.17.0">
   <img src="https://img.shields.io/badge/rust-1.88%2B-1f2328" alt="Rust 1.88+">
   <img src="https://img.shields.io/badge/formats-9%20export%20%7C%203%20import-10b981" alt="9 export | 3 import">
 </p>
@@ -21,7 +21,9 @@ Extracted from [VellumBench](https://github.com/GreenChennai/VellumBench) into i
 
 ---
 
-## Highlights in v0.16
+## Highlights in v0.17
+
+- **v0.17.0 Atomic Cancellable Delivery & Strict CLI Contracts**: Unified cancellable atomic output commits (`write_atomic_cancellable`, exiting `rc=130` on pre-commit cancel while preserving prior targets byte-for-byte), structured JSON stderr for CLI parse errors, new `--vector strict` PDF/AI export mode, `transparent_ignored` degradation reporting, `--max-wait 0` contract alignment, and browser capture / DOM snapshot / SVG / modern-FX reliability fixes.
 
 - **Dual-Lane Rendering (Browser High-Fidelity + Pure-Rust Modern CSS Native)**:
   - `--engine auto` (default) drives system Edge/Chrome/`chrome-headless-shell` via zero-dependency Rust CDP; when headless browser is absent or `--engine native` is requested, Kiln renders via its pure-Rust engine (CPU + Vello).
@@ -49,7 +51,7 @@ Extracted from [VellumBench](https://github.com/GreenChennai/VellumBench) into i
 
 ```text
 Kiln/
-├── Cargo.toml                  # 11-crate Rust workspace manifest (v0.16.0)
+├── Cargo.toml                  # 11-crate Rust workspace manifest (v0.17.0)
 ├── crates/
 │   ├── vb_common/              # OKLab/OKLCH color, units, transforms, atomic I/O & path safety
 │   ├── vb_css/                 # Modern CSS L1 whitelist, canonical sorting & value parsing

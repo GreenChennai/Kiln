@@ -303,7 +303,12 @@ pub fn capture_png(
         (sh, opts.width)
     };
 
-    let png: Vec<u8> = if opts.artboard {
+    if opts.transparent {
+        // Edge/Chromium: omitBackground 还需显式清空合成器默认底色
+        page.transparent_surface(true)?;
+    }
+    let png_result: Result<Vec<u8>, String> = (|| -> Result<Vec<u8>, String> {
+        if opts.artboard {
         // P0-3 画板取景:单拍按画板矩形裁剪(视口已按声明尺寸设定)。
         // 尺寸恒为声明画板尺寸——高度不做 min(content) 收缩,尺寸门要求
         // 物理像素与声明严格相等;命中不到画板元素时回落文档原点。
@@ -326,7 +331,7 @@ pub fn capture_png(
             None => page.content_size()?.1,
         };
         let (cx, cy, cw, ch) = artboard_clip_rect(rect, opts.width, clip_h);
-        page.screenshot("png", None, Some((cx, cy, cw, ch)), true, opts.transparent)?
+        page.screenshot("png", None, Some((cx, cy, cw, ch)), true, opts.transparent)
     } else if opts.height_lock.is_some() {
         // 锁定高度:单次视口相对 clip(视口已设为锁定高)
         page.scroll_to(0);
@@ -337,7 +342,7 @@ pub fn capture_png(
             Some((0.0, 0.0, opts.width as f64, clip_h as f64)),
             false,
             opts.transparent,
-        )?
+        )
     } else {
         let below_fold_canvas = page.has_below_fold_canvas();
         let fits_limit = (opts.width as u64 * opts.scale as u64) <= limits::CAPTURE_MAX_EDGE_PX
@@ -350,11 +355,16 @@ pub fn capture_png(
                 Some((0.0, 0.0, sw as f64, sh as f64)),
                 true,
                 opts.transparent,
-            )?
+            )
         } else {
-            capture_tiled(page, opts, sw, sh)?
+            capture_tiled(page, opts, sw, sh)
         }
-    };
+        }
+    })();
+    if opts.transparent {
+        let _ = page.transparent_surface(false);
+    }
+    let png = png_result?;
 
     let (mut img, rgba) = decode_rgba(&png)?;
     if !opts.transparent {

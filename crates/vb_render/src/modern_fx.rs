@@ -481,17 +481,24 @@ fn parse_conic_stop_pos(tok: &str) -> Option<f32> {
     tok.trim().parse::<f32>().ok()
 }
 
-/// 解析 `mask-image` / `-webkit-mask-image` / `mask` + `mask-composite`。
-pub fn parse_mask(
+/// 单层 mask 解析失败记录(向上游告警,不再静默跳过)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaskLayerDrop {
+    pub layer: String,
+    pub reason: String,
+}
+
+/// 解析 `mask-image` 并回传被丢弃的层(供上游记录降级告警)。
+pub fn parse_mask_detailed(
     doc: &Document,
     mask_val: &str,
     composite_val: Option<&str>,
     w: f64,
     h: f64,
-) -> Option<MaskDef> {
+) -> (Option<MaskDef>, Vec<MaskLayerDrop>) {
     let t = mask_val.trim();
     if t.is_empty() || t.eq_ignore_ascii_case("none") {
-        return None;
+        return (None, Vec::new());
     }
     let composite = match composite_val
         .map(|s| s.trim().to_ascii_lowercase())
@@ -503,16 +510,37 @@ pub fn parse_mask(
         _ => MaskComposite::Add,
     };
     let mut layers = Vec::new();
+    let mut dropped = Vec::new();
     for part in split_top_level(t, ',') {
         let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
         if let Some(layer) = parse_mask_layer(doc, p, w, h) {
             layers.push(layer);
+        } else {
+            let short: String = p.chars().take(96).collect();
+            dropped.push(MaskLayerDrop {
+                layer: short,
+                reason: "仅支持 linear-gradient/radial-gradient mask 层".into(),
+            });
         }
     }
     if layers.is_empty() {
-        return None;
+        return (None, dropped);
     }
-    Some(MaskDef { layers, composite })
+    (Some(MaskDef { layers, composite }), dropped)
+}
+
+/// 解析 `mask-image` / `-webkit-mask-image` / `mask` + `mask-composite`。
+pub fn parse_mask(
+    doc: &Document,
+    mask_val: &str,
+    composite_val: Option<&str>,
+    w: f64,
+    h: f64,
+) -> Option<MaskDef> {
+    parse_mask_detailed(doc, mask_val, composite_val, w, h).0
 }
 
 fn parse_mask_layer(doc: &Document, raw: &str, w: f64, h: f64) -> Option<MaskLayer> {

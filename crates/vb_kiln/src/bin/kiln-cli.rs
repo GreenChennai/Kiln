@@ -291,6 +291,8 @@ fn warnings_imply_degraded(warnings: &[String]) -> bool {
             || l.contains("infinite")
             || w.contains("超时")
             || w.contains("丢弃")
+            || l.contains("transparent_ignored")
+            || w.contains("透明背景已忽略")
     })
 }
 
@@ -368,8 +370,65 @@ fn native_failure_exit(cancel: &vb_kiln::cancel::CancelToken, e: &vb_kiln::KilnE
     lane_failure_exit(cancel, &e.to_string())
 }
 
+/// 统一成功落盘口:写前检查取消 + `write_atomic_cancellable`(逐块轮询 +
+/// begin_commit 原子提交门禁)。提交前取消返回 rc=130,旧目标逐字节不变、
+/// 临时文件由原子写入器清除。
+fn write_output_atomic(
+    cancel: &vb_kiln::cancel::CancelToken,
+    output: &std::path::Path,
+    bytes: &[u8],
+) -> Result<(), i32> {
+    if cancel.is_cancelled() {
+        return Err(lane_failure_exit(cancel, "写入前取消"));
+    }
+    if let Some(parent) = output.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    let token = cancel.clone();
+    match vb_common::atomic::write_atomic_cancellable(
+        output,
+        bytes,
+        || token.is_cancelled(),
+        || !token.is_cancelled(),
+    ) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted || cancel.is_cancelled() => {
+            Err(lane_failure_exit(cancel, "提交前取消"))
+        }
+        Err(e) => {
+            eprintln!(
+                "{{\"ok\":false,\"error\":\"写文件失败:{}\"}}",
+                jesc(&e.to_string())
+            );
+            Err(4)
+        }
+    }
+}
+
 fn main() {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            use clap::error::ErrorKind;
+            match e.kind() {
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+                    let _ = e.print();
+                    std::process::exit(if e.use_stderr() { 2 } else { 0 });
+                }
+                _ => {
+                    let detail = e.to_string();
+                    let detail = detail.trim();
+                    eprintln!(
+                        "{{\"ok\":false,\"error\":\"参数解析失败:{}\"}}",
+                        jesc(detail)
+                    );
+                    std::process::exit(2);
+                }
+            }
+        }
+    };
     let code = match cli.cmd {
         Cmd::Export {
             sources,
@@ -506,15 +565,15 @@ impl LanePlan {
     /// `render` 非法仅在动画车道确实参与时才报错(与既有行为一致)。
     fn resolve(fmt_upper: &str, engine: &str, vector: &str, render: &str) -> Result<Self, String> {
         let native = engine == "native";
-        if vector == "dom-v2" && (native || !matches!(fmt_upper, "PDF" | "AI")) {
-            return Err("--vector dom-v2 仅支持浏览器 PDF 和 AI 导出".into());
+        if matches!(vector, "dom-v2" | "strict") && (native || !matches!(fmt_upper, "PDF" | "AI")) {
+            return Err(format!("--vector {vector} 仅支持浏览器 PDF 和 AI 导出"));
         }
         let static_formats = matches!(fmt_upper, "PNG" | "JPG" | "JPEG" | "PDF" | "AI");
         let plan = LanePlan {
             try_dom: matches!(fmt_upper, "AI" | "PDF" | "SVG" | "EPS")
-                && matches!(vector, "auto" | "dom" | "dom-v2")
+                && matches!(vector, "auto" | "dom" | "dom-v2" | "strict")
                 && !native,
-            dom_degradable: !matches!(vector, "dom" | "dom-v2"),
+            dom_degradable: !matches!(vector, "dom" | "dom-v2" | "strict"),
             dom_on_raster: vector == "dom" && matches!(fmt_upper, "PNG" | "JPG"),
             try_anim: matches!(fmt_upper, "GIF" | "MP4") && !native,
             try_webcodecs: fmt_upper == "MP4" && matches!(render, "auto" | "webcodecs"),
@@ -580,13 +639,18 @@ fn run_export(
         || duration <= 0.0
         || fps == 0
         || duration * f64::from(fps) > 10_000_000.0
-        || max_wait.is_some_and(|s| !s.is_finite() || s <= 0.0 || s > 86400.0)
+        || max_wait.is_some_and(|s| !s.is_finite() || s < 0.0 || s > 86400.0)
         || !(1..=100).contains(&jpeg_quality)
         || (wall && (sampling.is_some() || seek_fn.is_some()))
     {
         eprintln!("{{\"ok\":false,\"error\":\"片长、帧率、等待预算、JPEG 质量无效或实时与寻址选项冲突\"}}");
         return 2;
     }
+    // --max-wait 0 = 同未给出(与 --help 契约一致);仅负数/超大值拒绝
+    let max_wait = match max_wait {
+        Some(v) if v == 0.0 => None,
+        other => other,
+    };
     let max_wait_budget = max_wait.map(std::time::Duration::from_secs_f32);
     let source = sources[0].clone(); // 单源兼容:各路线内部用第一源
     let dir = if source.is_dir() {
@@ -630,6 +694,7 @@ fn run_export(
     // ---------------- 车道 B(浏览器车道,ADR-0020):PNG/JPG/PDF/AI 高保真导出 ----------------
     // auto=浏览器可用即用(保真优先);browser=强制;native=跳过本段
     let vector_mode = vector.trim().to_ascii_lowercase();
+    let strict_vector = vector_mode == "strict";
     let render_mode = render.trim().to_ascii_lowercase();
     let fmt_up = fmt_str.to_uppercase();
     // 显式 WebGPU 是能力要求,auto 不得静默切回不支持原始上游 shader 的自研车道。
@@ -681,7 +746,7 @@ fn run_export(
         eprintln!("{{\"warn\":\"{fmt_str} 为光栅格式,期望路线为浏览器原生截屏(ADR-0022),--vector dom 不适用\"}}");
     }
     if plan.try_dom {
-        let use_dom_v2 = vector_mode == "dom-v2"
+        let use_dom_v2 = matches!(vector_mode.as_str(), "dom-v2" | "strict")
             || (vector_mode == "auto" && matches!(fmt, Format::Pdf | Format::Ai));
         // 硬骨头 #3 收口:DOM 快照车道(单页/多页)接同一取消令牌——
         // 入口/采集/写出边界 + CDP 长等待分片轮询;stdin 'c' 一通道生效
@@ -697,8 +762,16 @@ fn run_export(
                 max_wait_budget,
             )
         } else if sources.len() > 1 {
-            vb_kiln::domexport::export_dom_pages_with_cancel(
+            if !matches!(fmt, Format::Pdf | Format::Ai) {
+                eprintln!(
+                    "{{\"ok\":false,\"error\":\"多源导出仅支持可多页合体的 PDF/AI;{} 为单页格式,不支持多画板合并(请逐源导出或改用 PDF/AI)\"}}",
+                    fmt_str.to_uppercase()
+                );
+                return 2;
+            }
+            vb_kiln::domexport::export_dom_pages_for_format_with_cancel(
                 &sources,
+                fmt,
                 transparent,
                 width,
                 scale,
@@ -723,15 +796,32 @@ fn run_export(
                 for w in &out.warnings {
                     eprintln!("{{\"domwarn\":\"{}\"}}", jesc(w));
                 }
-                if let Some(parent) = output.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                if strict_vector {
+                    let kinds = out.report.warnings_by_kind();
+                    let blocked = out.report.degraded
+                        || !out.warnings.is_empty()
+                        || out.meta.raster_count > 0
+                        || kinds.get("unsupported_dropped").copied().unwrap_or(0) > 0
+                        || kinds.get("image_missing").copied().unwrap_or(0) > 0
+                        || kinds.get("raster_isolated").copied().unwrap_or(0) > 0;
+                    if blocked {
+                        eprintln!(
+                            "{}",
+                            serde_json::json!({
+                                "ok": false,
+                                "error": format!("--vector strict 拒绝导出:存在降级/栅格化/丢失原语(warnings={}, degraded={}, raster_items={}, warnings_by_kind={})",
+                                    out.warnings.len(), out.report.degraded, out.meta.raster_count, kinds_json(&kinds)),
+                                "degraded": out.report.degraded,
+                                "warnings": out.warnings.len(),
+                                "warnings_by_kind": kinds,
+                                "raster_items": out.meta.raster_count
+                            })
+                        );
+                        return 4;
+                    }
                 }
-                if let Err(e) = vb_kiln::write_atomic(&output, &out.bytes) {
-                    eprintln!(
-                        "{{\"ok\":false,\"error\":\"写文件失败:{}\"}}",
-                        jesc(&e.to_string())
-                    );
-                    return 4;
+                if let Err(code) = write_output_atomic(&cancel, &output, &out.bytes) {
+                    return code;
                 }
                 // 宽高口径与车道 B 一致:光栅 = 画板逻辑尺寸 × scale;矢量 = 逻辑尺寸
                 let route = if use_dom_v2 { "dom-v2" } else { "dom" };
@@ -741,8 +831,9 @@ fn run_export(
                 } else {
                     (out.width, out.height)
                 };
+                let pages = if sources.len() > 1 { sources.len() } else { 1 };
                 let json = format!(
-                    "{{'ok':true,'format':'{}','path':'{}','width':{:.0},'height':{:.0},'scale':{},'transparent':{},'warnings':{},'degraded':{},'warnings_by_kind':{},'frames':1,'degraded_artboard':{},'bytes':{},'encode_ms':{},'engine':'browser-dom','browser':'{}','webgpu':false,'vector':'{route}','text_lines':{},'clip_demand':{},'raster_items':{}}}",
+                    "{{'ok':true,'format':'{}','path':'{}','width':{:.0},'height':{:.0},'scale':{},'transparent':{},'warnings':{},'degraded':{},'warnings_by_kind':{},'frames':1,'degraded_artboard':{},'bytes':{},'encode_ms':{},'engine':'browser-dom','browser':'{}','webgpu':false,'vector':'{route}','text_lines':{},'clip_demand':{},'raster_items':{},'sources_total':{},'pages':{}}}",
                     fmt_str.to_uppercase(),
                     jesc(&output.display().to_string()),
                     ow,
@@ -759,19 +850,35 @@ fn run_export(
                     out.meta.line_count,
                     out.meta.clip_demand,
                     out.meta.raster_count,
+                    sources.len(),
+                    pages,
                 )
                 .replace('\'', "\"");
                 println!("{json}");
                 return 0;
             }
             Err(e) => {
+                let es = e.to_string();
+                // 取消错误第一优先级短路:严禁进入降级链或打印误导 warn
+                if cancel.is_cancelled()
+                    || vb_kiln::cancel::CancelState::of_error(&es).is_cancelled()
+                {
+                    return lane_failure_exit(&cancel, &format!("DOM 快照路线失败:{es}"));
+                }
+                // 多源失败:禁止静默降级为仅含首源的单页稿覆盖旧目标
+                if sources.len() > 1 {
+                    return lane_failure_exit(
+                        &cancel,
+                        &format!("多源 DOM 导出失败(共 {} 源,保留旧目标):{es}", sources.len()),
+                    );
+                }
                 if !plan.dom_degradable {
-                    return lane_failure_exit(&cancel, &format!("DOM 快照路线失败:{e}"));
+                    return lane_failure_exit(&cancel, &format!("DOM 快照路线失败:{es}"));
                 }
                 lane_fallback_native = true;
                 eprintln!(
                     "{{\"warn\":\"DOM 快照路线失败,降级 printToPDF:{}\"}}",
-                    jesc(&e.to_string())
+                    jesc(&es)
                 );
             }
         }
@@ -834,6 +941,7 @@ fn run_export(
             b_frames: bf,
             pix_fmt: pix_fmt.clone(),
             color_tags: !no_color_tags,
+            transparent,
         };
         // WebCodecs：纯画布页内编码，上传后转换 Annex B 并用 FFmpeg 封装。
         // auto 遇到不支持的配置或不合格的画布时自动回退
@@ -895,6 +1003,11 @@ fn run_export(
                     return 0;
                 }
                 Err(e) => {
+                    if cancel.is_cancelled()
+                        || vb_kiln::cancel::CancelState::of_error(&e).is_cancelled()
+                    {
+                        return lane_failure_exit(&cancel, &format!("WebCodecs 车道失败:{e}"));
+                    }
                     if render_mode == "webcodecs"
                         || e.contains("seek failed")
                         || e.contains("READY")
@@ -947,8 +1060,11 @@ fn run_export(
                 for w in &out.warnings {
                     eprintln!("{{\"domwarn\":\"{}\"}}", jesc(w));
                 }
-                if let Some(parent) = output.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                if cancel.is_cancelled() {
+                    return lane_failure_exit(&cancel, "写入前取消");
+                }
+                if fmt_up == "MP4" && out.bytes.is_empty() && cancel.is_cancelled() {
+                    return lane_failure_exit(&cancel, "提交前取消");
                 }
                 let file_len = if fmt_up == "MP4" {
                     match std::fs::metadata(&output) {
@@ -956,12 +1072,8 @@ fn run_export(
                         Err(e) => return lane_failure_exit(&cancel, &e.to_string()),
                     }
                 } else {
-                    if let Err(e) = vb_kiln::write_atomic(&output, &out.bytes) {
-                        eprintln!(
-                            "{}",
-                            serde_json::json!({"ok":false,"error":format!("写文件失败:{e}")})
-                        );
-                        return 4;
+                    if let Err(code) = write_output_atomic(&cancel, &output, &out.bytes) {
+                        return code;
                     }
                     out.bytes.len() as u64
                 };
@@ -971,21 +1083,23 @@ fn run_export(
                     .map(|c| c.to_json().to_string())
                     .unwrap_or_else(|| "null".into());
                 let instances_json = vb_kiln::report::InstanceStats::array_json(&out.instances);
-                let resolved_w = if width > 0 {
+                let resolved_w = out.width.unwrap_or(if width > 0 {
                     width
                 } else if lane_w > 0 {
                     lane_w
                 } else {
                     vb_browser::limits::VIEWPORT_FALLBACK_PX
-                };
-                let resolved_h = if height > 0 {
+                });
+                let resolved_h = out.height.unwrap_or(if height > 0 {
                     height
                 } else if lane_h > 0 {
                     lane_h
                 } else {
                     resolved_w
-                };
-                let degraded = warnings_imply_degraded(&out.warnings);
+                });
+                let actual_transparent = out.transparent.unwrap_or(transparent);
+                let degraded = warnings_imply_degraded(&out.warnings)
+                    || (transparent && !actual_transparent);
                 let json = format!(
                     "{{'ok':true,'format':'{}','path':'{}','width':{},'height':{},'scale':{},'transparent':{},'warnings':{},'frames':{},'degraded':{},'degraded_artboard':{},'anim_coverage':{},'instances':{},'bytes':{},'encode_ms':{},'engine':'browser-anim','browser':'{}','encoder':'{}','gpu':{},'webgpu':{}}}",
 
@@ -994,7 +1108,7 @@ fn run_export(
                     resolved_w,
                     resolved_h,
                     scale.clamp(1, 8),
-                    transparent,
+                    actual_transparent,
                     out.warnings.len(),
                     out.frames,
                     degraded,
@@ -1081,15 +1195,8 @@ fn run_export(
                 for w in &outcome.warnings {
                     eprintln!("{{\"domwarn\":\"{}\"}}", jesc(w));
                 }
-                if let Some(parent) = output.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                if let Err(e) = vb_kiln::write_atomic(&output, &outcome.bytes) {
-                    eprintln!(
-                        "{{\"ok\":false,\"error\":\"写文件失败:{}\"}}",
-                        jesc(&e.to_string())
-                    );
-                    return 4;
+                if let Err(code) = write_output_atomic(&cancel, &output, &outcome.bytes) {
+                    return code;
                 }
                 let degraded = warnings_imply_degraded(&outcome.warnings);
                 let json = format!(
@@ -1114,13 +1221,19 @@ fn run_export(
                 return 0;
             }
             Err(e) => {
+                let es = e.to_string();
+                if cancel.is_cancelled()
+                    || vb_kiln::cancel::CancelState::of_error(&es).is_cancelled()
+                {
+                    return lane_failure_exit(&cancel, &format!("浏览器车道失败:{es}"));
+                }
                 if engine_mode == "browser" {
-                    return lane_failure_exit(&cancel, &format!("浏览器车道失败:{e}"));
+                    return lane_failure_exit(&cancel, &format!("浏览器车道失败:{es}"));
                 }
                 lane_fallback_native = true;
                 eprintln!(
                     "{{\"warn\":\"浏览器车道不可用,降级自研引擎:{}\"}}",
-                    jesc(&e.to_string())
+                    jesc(&es)
                 );
             }
         }
@@ -1222,19 +1335,12 @@ fn run_export(
             return native_failure_exit(&cancel, &e);
         }
     };
-    if let Some(parent) = output.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     // 原生库保留旧版 GIF 回退契约，CLI 不能将其作为 MP4 提交。
     if matches!(fmt, Format::Mp4) && bytes.get(4..8) != Some(b"ftyp") {
         return lane_failure_exit(&cancel, "ffmpeg 不可用或编码失败：未生成 MP4，保留原文件");
     }
-    if let Err(e) = vb_kiln::write_atomic(&output, &bytes) {
-        eprintln!(
-            "{{\"ok\":false,\"error\":\"写文件失败:{}\"}}",
-            jesc(&e.to_string())
-        );
-        return 4;
+    if let Err(code) = write_output_atomic(&cancel, &output, &bytes) {
+        return code;
     }
 
     // 输出尺寸:光栅格式 = 像素;矢量格式 = 逻辑尺寸 × scale
@@ -1538,16 +1644,47 @@ fn run_selfcheck() -> i32 {
         };
         card_node.parent = Some(ab);
     }
-    let passed = Format::all().iter().all(|fmt| {
+    // 逐格式校验真实容器魔数(MP4 必须 ftyp;无 ffmpeg 时 native MP4
+    // 只回退 GIF 流,不得再虚报 formats:9 全绿)
+    let ffmpeg_ok = vb_kiln::frames::ffmpeg_available();
+    let mut formats_ok = 0usize;
+    let mut failed_formats: Vec<&'static str> = Vec::new();
+    let mut mp4_magic = false;
+    for fmt in Format::all() {
         let req = ExportRequest {
-            format: *fmt,
+            format: fmt,
             scale: 1,
             fps: 6,
             duration_s: 0.5,
             ..Default::default()
         };
-        vb_kiln::export_artboard(&doc, ab, &req, None).is_ok()
-    });
+        let ok = match vb_kiln::export_artboard(&doc, ab, &req, None) {
+            Ok((bytes, _)) => match fmt {
+                Format::Png => bytes.starts_with(&[0x89, b'P', b'N', b'G']),
+                Format::Jpg => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+                Format::Gif => bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a"),
+                Format::Mp4 => {
+                    let is_mp4 = bytes.get(4..8) == Some(b"ftyp");
+                    if is_mp4 {
+                        mp4_magic = true;
+                    }
+                    is_mp4 && ffmpeg_ok
+                }
+                Format::Svg => bytes.windows(4).any(|w| w == b"<svg"),
+                Format::Pdf | Format::Ai => bytes.starts_with(b"%PDF-"),
+                Format::Eps => bytes.starts_with(b"%!PS"),
+                Format::Pptx => bytes.starts_with(b"PK"),
+            },
+            Err(_) => false,
+        };
+        if ok {
+            formats_ok += 1;
+        } else {
+            failed_formats.push(fmt.ext());
+        }
+    }
+    let mp4_available = mp4_magic && ffmpeg_ok;
+    let passed = failed_formats.is_empty();
     // 浏览器车道探活(ADR-0020):发现 → 起进程 → 空页截图
     let browser_lane = match vb_browser::discover_browser(None) {
         Some(exe) => match vb_browser::browser::BrowserProcess::launch(&exe) {
@@ -1572,12 +1709,23 @@ fn run_selfcheck() -> i32 {
     // 编码器lane报告(诊断"GPU 没用上"类问题:硬件编码是否真的可用)
     let encoders =
         serde_json::Value::String(match vb_kiln::animlane::usable_encoder_chain().first() {
-            Some(c) => format!("{}(硬件编码可用)", c.codec_name()),
+            Some(c) => {
+                let tag = if *c == vb_kiln::animlane::EncChoice::X264 {
+                    "CPU 编码器"
+                } else {
+                    "硬件编码器"
+                };
+                format!("{}({tag})", c.codec_name())
+            }
             None => "none(无法导出 MP4，建议安装完整版 ffmpeg)".to_string(),
         });
+    let failed_json = serde_json::to_string(&failed_formats).unwrap_or_else(|_| "[]".into());
     let json = format!(
-        "{{'ok':{},'engine':'kiln','formats':9,'ms':{},'browser_lane':{},'encoder_lane':{}}}",
+        "{{'ok':{},'engine':'kiln','formats':{},'formats_total':9,'mp4_available':{},'failed_formats':{},'ms':{},'browser_lane':{},'encoder_lane':{}}}",
         passed,
+        formats_ok,
+        mp4_available,
+        failed_json,
         t0.elapsed().as_millis(),
         browser_lane,
         encoders

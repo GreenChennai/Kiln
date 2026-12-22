@@ -142,7 +142,13 @@ fn empty_page_and_nested_layer() {
 
 #[test]
 fn wall_file_replaces_only_on_success() {
-    if Command::new("ffmpeg").arg("-version").output().is_err() {
+    let ffmpeg_ok = Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !ffmpeg_ok {
+        eprintln!("SKIP: ffmpeg 不可用(未安装或 -version 非零),跳过 wall_file_replaces_only_on_success");
         return;
     }
     let dir = tempfile::tempdir().unwrap();

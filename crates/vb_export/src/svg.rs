@@ -533,11 +533,8 @@ fn bitmap_data_url(bmp: &vb_render::encode::BitmapData) -> Option<String> {
 /// kappa 0.5522848 控制点;坐标已缩放)。
 fn rounded_rect_path(x: f64, y: f64, w: f64, h: f64, radii: [f64; 4], s: f64) -> String {
     const KAPPA: f64 = 0.552_284_8;
-    let clamp = |r: f64| r.min(w.min(h) / 2.0);
-    let tl = clamp(radii[0]) * s;
-    let tr = clamp(radii[1]) * s;
-    let br = clamp(radii[2]) * s;
-    let bl = clamp(radii[3]) * s;
+    // 宽高已在输出坐标系中，先缩放半径再钳制，避免上下弧交叉。
+    let [tl, tr, br, bl] = radii.map(|r| (r * s).clamp(0.0, w.min(h) / 2.0));
     let mut d = String::new();
     let _ = write!(d, "M{} {} ", fnum(x + tl), fnum(y));
     let _ = write!(d, "L{} {} ", fnum(x + w - tr), fnum(y));
@@ -614,6 +611,30 @@ fn escape_xml(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unequal_corners_keep_straight_sides_at_export_scale() {
+        for scale in [2, 1, 3] {
+            let (w, h) = (180 * scale, 60 * scale);
+            let path = rounded_rect_path(0., 0., w as f64, h as f64, [100., 90., 80., 70.], scale as f64);
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><path d="{path}"/></svg>"#);
+            let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+            let mut pix = resvg::tiny_skia::Pixmap::new(w, h).unwrap();
+            resvg::render(&tree, Default::default(), &mut pix.as_mut());
+            for y in 0..h {
+                let delta = (y as f64 + 0.5 - h as f64 / 2.).abs();
+                let r = h as f64 / 2.;
+                let inset = r - (r * r - delta * delta).sqrt();
+                for x in 0..w / 2 {
+                    if (x as f64 + 0.5 - inset).abs() < 1.0 { continue; }
+                    for col in [x, w - x - 1] {
+                        assert_eq!(pix.pixel(col, y).unwrap().alpha() >= 128, x as f64 + 0.5 > inset,
+                                   "scale={scale}, x={col}, y={y}, path={path}");
+                    }
+                }
+            }
+        }
+    }
 
     /// EXP-08:含双引号的属性值(font-family 等)不得破坏 XML 结构。
     #[test]

@@ -50,6 +50,33 @@ pub fn rasterize_png_bytes(list: &DrawList, scale: f32, transparent: bool) -> Ki
     Ok(res.png)
 }
 
+/// DrawList → PNG 字节,在分配/每个绘制项/PNG 编码阶段轮询取消。
+pub fn rasterize_png_bytes_cancellable<IsCancelled>(
+    list: &DrawList,
+    scale: f32,
+    transparent: bool,
+    mut is_cancelled: IsCancelled,
+) -> KilnResult<Vec<u8>>
+where
+    IsCancelled: FnMut() -> bool,
+{
+    let res = vb_render::cpu::render_png_cancellable(
+        list,
+        scale,
+        transparent,
+        None,
+        &mut is_cancelled,
+    )
+    .map_err(|error| match error {
+        vb_render::cpu::CpuRenderError::Cancelled => KilnError::Cancelled,
+        vb_render::cpu::CpuRenderError::Render(message) => KilnError::Encode(message),
+    })?;
+    if is_cancelled() {
+        return Err(KilnError::Cancelled);
+    }
+    Ok(res.png)
+}
+
 #[cfg(test)]
 mod tests {
     use super::rasterize_rgba_cancellable;

@@ -210,6 +210,18 @@
     copy.style.opacity='1';copy.setAttribute('width',box[2]);copy.setAttribute('height',box[3]);
     return {kind:'svg',rect:box,markup:new XMLSerializer().serializeToString(copy)};
   }
+  function polygonClip(value, box) {
+    if (!value || value === 'none') return null;
+    const m = /^polygon\((.*)\)$/.exec(value.trim());
+    if (!m) return null;
+    const [x, y, w, h] = box, pts = [];
+    for (const raw of split(m[1])) {
+      const parts = raw.trim().split(/\s+/).filter(Boolean);
+      if (parts.length < 2) return null;
+      pts.push([x + length(parts[0], w), y + length(parts[1], h)]);
+    }
+    return pts.length >= 3 ? pts : null;
+  }
   function order(el,parent) {
     if(el.nodeType===3)return [4,0,0];
     const s=css(el),flex=/flex|grid/.test(parent.display), z=s.zIndex==='auto'||(!flex&&s.position==='static')?0:num(s.zIndex);
@@ -219,18 +231,32 @@
   async function walk(el) {
     const s=css(el),tag=el.localName;
     if(/^(head|script|style|link|meta|template|noscript)$/.test(tag)||s.display==='none'||s.visibility==='hidden'||s.opacity==='0') return [];
-    const box=rect(el),[x,y,w,h]=box, r=radii(s,w,h), children=[],front=[],top=tag==='html'||tag==='body';
+    const box=rect(el),[x,y,w,h]=box, r=radii(s,w,h), front=[],top=tag==='html'||tag==='body';
+    let children=[];
     const matrix=matrices.get(el);let transform=null;
     if(matrix){const {matrix:m,ox,oy}=matrix,t=new DOMMatrix().translate(x+ox,y+oy).multiply(m).translate(-x-ox,-y-oy);transform=[t.a,t.b,t.c,t.d,t.e,t.f];}
     const sides=['Top','Right','Bottom','Left'].map(k=>[num(s['border'+k+'Width']),s['border'+k+'Style'],color(s['border'+k+'Color'])]);
     const fill=color(s.backgroundColor),shadowList=shadow(s.boxShadow);
     const hasBox=fill[3]||s.backgroundImage!=='none'||sides.some(a=>a[0])||shadowList.length;
     const layer=el.dataset.layer||null, name=el.dataset.name||el.dataset.group||el.id||[...el.classList].find(c=>/card|badge|hero|title|foot|header|icon/.test(c))||tag+'-'+(el.textContent||'').trim().slice(0,8);
-    const complex=s.filter!=='none'||s.maskImage!=='none'||s.backdropFilter!=='none'||tag==='canvas'||(tag==='svg'&&el.querySelector('filter'));
+    const clipText = s.backgroundClip==='text' || s.webkitBackgroundClip==='text' || s.getPropertyValue('-webkit-background-clip')==='text';
+    const maskActive = s.maskImage!=='none' || (s.webkitMaskImage && s.webkitMaskImage!=='none');
+    const rawClip = s.clipPath && s.clipPath!=='none' ? s.clipPath : '';
+    const polygon = rawClip ? polygonClip(rawClip, box) : null;
+    const complex=s.filter!=='none'||maskActive||s.backdropFilter!=='none'||tag==='canvas'||(tag==='svg'&&el.querySelector('filter'))||clipText||(!!rawClip&&!polygon);
     if(complex&&w&&h&&!top){
       const pad=Math.ceil(num(s.filter.match(/blur\(([\d.]+)/)?.[1])*3);
       const clip=[Math.max(0,Math.floor(x-pad)),Math.max(0,Math.floor(y-pad)),Math.ceil(w+2*pad),Math.ceil(h+2*pad)];
       const index=isolated.push(clip)-1;targets.push(el);
+      const reasons=[];
+      if(clipText)reasons.push('background-clip:text 渐变文字');
+      if(s.filter!=='none')reasons.push('filter');
+      if(maskActive)reasons.push('mask-image');
+      if(s.backdropFilter!=='none')reasons.push('backdrop-filter');
+      if(tag==='canvas')reasons.push('canvas');
+      if(tag==='svg'&&el.querySelector('filter'))reasons.push('svg-filter');
+      if(rawClip&&!polygon)reasons.push('clip-path:'+rawClip.slice(0,32));
+      warnings.push(`${clipText?'渐变文字「':'元素「'}${name}」(${Math.round(x)},${Math.round(y)},${Math.round(w)}x${Math.round(h)})已隔离栅格化(原因:${reasons.join('+')};外观保真,不可编辑)`);
       if(s.backdropFilter!=='none')warnings.push('隔离背景滤镜时不包含背后图层');
       children.push({kind:'raster',rect:clip,index});
     } else if(tag==='svg')children.push(inlineSvg(el,box));
@@ -266,6 +292,7 @@
         const clip={rect:[x+l,y+t,w-l-right,h-t-bottom],radii:r.map(([a,b],i)=>[Math.max(0,a-([0,3].includes(i)?l:right)),Math.max(0,b-(i<2?t:bottom))])};
         children.push({kind:'group',name:'',opacity:1,blend:'normal',clip,children:front});
       } else children.push(...front);
+      if(polygon)children=[{kind:'group',name:'',layer:null,opacity:1,blend:'normal',polygon,children}];
     }
     if(!children.length)return [];
     const semantic=!!(el.hasAttribute('data-group')||el.dataset.name||layer||tag==='svg'||complex||(!top&&((hasBox&&front.length)||(/^(section|article|header|footer|main|figure)$/.test(tag)&&children.length>=2))));

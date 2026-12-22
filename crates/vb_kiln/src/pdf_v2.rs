@@ -379,6 +379,7 @@ impl Writer {
                 blend,
                 name,
                 clip,
+                polygon,
                 ..
             } => {
                 if let Some(m) = transform {
@@ -386,9 +387,22 @@ impl Writer {
                 }
                 let bbox = union(children);
                 let [x, y, w, h] = bbox;
+                let emit_polygon = |ops: &mut String, pts: &[[f32; 2]], stats: &mut DomPaintMeta| {
+                    if pts.len() >= 3 {
+                        let _ = writeln!(ops, "{} {} m", pts[0][0], pts[0][1]);
+                        for pt in &pts[1..] {
+                            let _ = writeln!(ops, "{} {} l", pt[0], pt[1]);
+                        }
+                        ops.push_str("h W n\n");
+                        stats.clip_demand += 1;
+                    }
+                };
                 if name.is_empty() && *opacity == 1. && blend == "normal" {
                     if let Some(c) = clip {
                         s.clip(c, bbox, p.stats);
+                    }
+                    if let Some(pts) = polygon {
+                        emit_polygon(&mut s.ops, pts, p.stats);
                     }
                     for child in children {
                         self.child(child, s, p)?;
@@ -397,6 +411,9 @@ impl Writer {
                     let mut sub = Scope::default();
                     if let Some(c) = clip {
                         sub.clip(c, bbox, p.stats);
+                    }
+                    if let Some(pts) = polygon {
+                        emit_polygon(&mut sub.ops, pts, p.stats);
                     }
                     for child in children {
                         self.child(child, &mut sub, p)?;

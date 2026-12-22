@@ -60,6 +60,11 @@ pub struct AnimLaneResult {
     /// GIF 内存车道恒 index 0,WebCodecs 车道为空——帧循环在页内,
     /// Rust 侧无逐帧边界可采样)。kiln-cli 并入结果 JSON `instances`。
     pub instances: Vec<InstanceStats>,
+    /// 真实最终产物尺寸(解码帧口径;None = 由调用方按请求/画板回填)。
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// 真实最终产物是否含透明通道(None = 未知)。
+    pub transparent: Option<bool>,
 }
 
 /// 动画导出选项(MP4 流水线;GIF 走内存路径忽略其中大部分)。
@@ -114,6 +119,8 @@ pub struct AnimPipeOpts {
     /// `-color_range` + `h264_metadata` BSF)。默认 true。关掉可避免
     /// 部分播放器二次改色,但色彩空间信息就丢了。
     pub color_tags: bool,
+    /// 用户请求透明背景(PNG/GIF;GIF 内存车道会白底展平并告警)。
+    pub transparent: bool,
 }
 
 impl Default for AnimPipeOpts {
@@ -144,6 +151,7 @@ impl Default for AnimPipeOpts {
             b_frames: None,
             pix_fmt: None,
             color_tags: true,
+            transparent: false,
         }
     }
 }
@@ -1012,6 +1020,7 @@ fn export_pipe_inner(
                 "+faststart",
                 "out.mp4",
             ])
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let child = cmd
@@ -1079,6 +1088,9 @@ fn export_pipe_inner(
         warnings,
         anim_coverage,
         instances,
+        width: None,
+        height: None,
+        transparent: Some(false),
     })
 }
 
@@ -1411,6 +1423,13 @@ pub fn export_anim_inmemory(
     opts: &AnimPipeOpts,
 ) -> Result<AnimLaneResult, String> {
     guard_lane(&opts.cancel, "GIF 内存车道入口")?;
+    // 尺寸与静态车道一致:显式 --width/--height 优先,否则缩画板声明尺寸
+    let (vw, vh, _artboard) = crate::abprobe::viewport_plan(source, opts.width, opts.height);
+    let fps = opts.fps.clamp(1, 60);
+    let n = opts.frames(fps);
+    // P0-2:分配前总字节预算门(checked_mul + KILN_MAX_ANIM_RGBA_BYTES)
+    crate::context::check_animation_rgba_budget(vw, vh, n, "browser-gif")
+        .map_err(|e| e.to_string())?;
     let (mount_dir, html_path) = crate::domexport::resolve_source(source)?;
     let srv = vb_browser::staticsrv::StaticServer::start(&mount_dir)?;
     let url = if source.is_dir() {
@@ -1452,12 +1471,6 @@ pub fn export_anim_inmemory(
     )?;
     let browser = proc.version();
     let mut page = vb_browser::page::PageSession::attach(&proc)?;
-    let vw = if opts.width > 0 {
-        opts.width
-    } else {
-        vb_browser::limits::VIEWPORT_FALLBACK_PX
-    };
-    let vh = if opts.height > 0 { opts.height } else { vw };
     let dsf = opts.scale.clamp(1, 8);
     page.set_device_metrics(vw, vh, dsf)?;
     opts.init(&mut page)?;
@@ -1474,8 +1487,6 @@ pub fn export_anim_inmemory(
     // 实时采样:首帧立即,其后按 1/fps 节奏;截图慢于间隔则不等待(自适应)。
     // GIF 的调色板需要全帧统计,保持内存路径;确定性驱动同样适用
     // (JS SEEK / CSS 动画寻址,采样节奏不再影响画面内容)。
-    let fps = opts.fps.clamp(1, 60);
-    let n = opts.frames(fps);
     let interval = 1.0f64 / fps as f64;
     let driver = if opts.wall_clock {
         Driver::WallFallback
@@ -1486,7 +1497,7 @@ pub fn export_anim_inmemory(
         }
         d
     };
-    let mut captures: Vec<Frame> = Vec::with_capacity(n);
+    let mut captures: Vec<Frame> = Vec::with_capacity(n.min(4096));
     let wall_t0 = std::time::Instant::now();
     let mut prev_t: Option<std::time::Instant> = None;
     let mut intervals_ms: Vec<f64> = Vec::with_capacity(n.saturating_sub(1));
@@ -1563,6 +1574,11 @@ pub fn export_anim_inmemory(
     // 尺寸一致性守卫(ffmpeg 要求恒定帧尺寸;异常帧裁到首帧尺寸)
     let (fw, fh) = (captures[0].width, captures[0].height);
     let mut warnings: Vec<String> = Vec::new();
+    if opts.transparent {
+        warnings.push(
+            "transparent_ignored:GIF 内存车道以白底展平输出,透明背景已忽略(输出不透明)".into(),
+        );
+    }
     // UP-3:beginFrame 不可用时的回退告警要进结果(否则调用方以为走了快路径)
     warnings.append(&mut capture_warnings);
     for f in captures.iter_mut() {
@@ -1594,7 +1610,7 @@ pub fn export_anim_inmemory(
         out_h: fh,
         scale: dsf,
         transparent: false,
-        requested_transparent: false,
+        requested_transparent: opts.transparent,
         list: DrawList {
             w: vw as f64,
             h: vh as f64,
@@ -1657,6 +1673,9 @@ pub fn export_anim_inmemory(
         warnings,
         anim_coverage,
         instances,
+        width: Some(fw),
+        height: Some(fh),
+        transparent: Some(false),
     })
 }
 
